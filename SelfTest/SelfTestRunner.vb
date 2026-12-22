@@ -98,6 +98,40 @@ Public Module SelfTestRunner
         ' レポート文字列の形式
         Check("レポートに○△×とページ番号", r2.ToText().Contains("×") AndAlso r2.ToText().Contains("3ページ"), r2.ToText())
 
+        ' --- 名前付きプリセット(hub487) ---
+        Dim storePath = Path.Combine(work, "presets-test.json")
+        If File.Exists(storePath) Then File.Delete(storePath)
+        Dim store As New PresetStore(storePath)
+        Check("プリセット: 初期状態は空", store.LoadAll().Count = 0)
+        Dim presetA As New NyukoPreset With {.Name = "印刷所A", .BleedMm = 5.0, .MinImageDpi = 350,
+                                             .RequireCmyk = True, .ExpectedWidthMm = 182, .ExpectedHeightMm = 257}
+        Check("プリセット: 保存できる", store.Save(presetA) = "")
+        Check("プリセット: 同名は重複エラー", store.Save(presetA).Contains("既にあります"))
+        Check("プリセット: 同名は上書きできる", store.Save(presetA, overwrite:=True) = "")
+        Check("プリセット: 名前なしはエラー", store.Save(New NyukoPreset With {.Name = "  "}) <> "")
+        Check("プリセット: 塗り足し範囲外はエラー", store.Save(New NyukoPreset With {.Name = "bad1", .BleedMm = -1}) <> "")
+        Check("プリセット: 解像度範囲外はエラー", store.Save(New NyukoPreset With {.Name = "bad2", .MinImageDpi = 0}) <> "")
+        Check("プリセット: 想定幅範囲外はエラー", store.Save(New NyukoPreset With {.Name = "bad3", .ExpectedWidthMm = -10}) <> "")
+        Dim presetB As New NyukoPreset With {.Name = "印刷所B", .BleedMm = 3.0, .MinImageDpi = 300, .RequireCmyk = False}
+        Check("プリセット: 2件目を保存できる", store.Save(presetB) = "")
+        Check("プリセット: 2件読み込める", store.LoadAll().Count = 2)
+        Dim loaded As NyukoPreset = Nothing
+        Check("プリセット: 名前で読み込める", store.TryLoad("印刷所A", loaded) = "" AndAlso loaded IsNot Nothing)
+        Check("プリセット: 読み込み値が一致する",
+              loaded IsNot Nothing AndAlso loaded.BleedMm = 5.0 AndAlso loaded.MinImageDpi = 350 AndAlso
+              loaded.ExpectedWidthMm = 182 AndAlso loaded.ExpectedHeightMm = 257 AndAlso loaded.RequireCmyk)
+        Check("プリセット: 大文字小文字を区別せず読み込める", store.TryLoad("印刷所a", loaded) = "")
+        Check("プリセット: 存在しない名前はエラー", store.TryLoad("存在しない", loaded) <> "" AndAlso loaded Is Nothing)
+        Dim store2 As New PresetStore(storePath)
+        Check("プリセット: 別インスタンスでも永続化されている", store2.LoadAll().Count = 2)
+        Check("プリセット: JSONファイルが存在する", File.Exists(storePath) AndAlso File.ReadAllText(storePath).Contains("印刷所A"))
+        Dim std = PresetStore.ResetToStandard()
+        Check("プリセット: 初期値は標準(塗り足し3mm/300dpi/CMYK必須/サイズ指定なし)",
+              std.BleedMm = 3.0 AndAlso std.MinImageDpi = 300 AndAlso std.RequireCmyk AndAlso
+              std.ExpectedWidthMm = 0 AndAlso std.ExpectedHeightMm = 0)
+        Dim r7 = Inspector.InspectFile(goodPdf, presetA)
+        Check("プリセット: 読み込んだ基準で点検できる", r7 IsNot Nothing AndAlso r7.Items.Count > 0, r7.ToText())
+
         Dim summary = $"selftest (無料版): {_pass}件合格 / {_fail}件不合格"
         _log.AppendLine(summary)
         File.WriteAllText(Path.Combine(outputDir, "selftest-report.txt"),
