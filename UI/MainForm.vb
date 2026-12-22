@@ -11,6 +11,16 @@ Public Class MainForm
     Private ReadOnly _grid As New DataGridView()
     Private ReadOnly _detailBox As New TextBox()
 
+    ' 名前付きプリセット(hub487): 点検基準の保存・読み込み・初期値リセット
+    Private ReadOnly _presetStore As New PresetStore()
+    Private ReadOnly _presetBox As New ComboBox()
+    Private ReadOnly _presetNameBox As New TextBox()
+    Private ReadOnly _bleedBox As New NumericUpDown()
+    Private ReadOnly _dpiBox As New NumericUpDown()
+    Private ReadOnly _cmykBox As New CheckBox()
+    Private ReadOnly _widthBox As New NumericUpDown()
+    Private ReadOnly _heightBox As New NumericUpDown()
+
     Public Sub New()
         Text = "PDF・TIFF入稿点検工房 (無料版)"
         Size = New Size(980, 680)
@@ -27,6 +37,42 @@ Public Class MainForm
         Dim checkBtn As New Button With {.Text = "点検する", .AutoSize = True}
         AddHandler checkBtn.Click, Sub() RunInspection()
         top.Controls.AddRange({_pathBox, browseBtn, checkBtn})
+
+        ' プリセット操作行: 保存済みプリセットの読み込み、現在の点検基準の保存、初期値リセット
+        Dim presetPanel As New FlowLayoutPanel With {
+            .Dock = DockStyle.Top, .Height = 104, .Padding = New Padding(8),
+            .WrapContents = True}
+        _presetBox.Width = 180
+        _presetBox.DropDownStyle = ComboBoxStyle.DropDown
+        _presetNameBox.Width = 150
+        _presetNameBox.PlaceholderText = "プリセット名"
+        Dim loadPresetBtn As New Button With {.Text = "読み込み", .AutoSize = True}
+        AddHandler loadPresetBtn.Click, AddressOf OnLoadPreset
+        Dim savePresetBtn As New Button With {.Text = "プリセット保存", .AutoSize = True}
+        AddHandler savePresetBtn.Click, AddressOf OnSavePreset
+        Dim resetPresetBtn As New Button With {.Text = "初期値に戻す", .AutoSize = True}
+        AddHandler resetPresetBtn.Click, AddressOf OnResetPreset
+        _bleedBox.Minimum = 0 : _bleedBox.Maximum = 50 : _bleedBox.DecimalPlaces = 1
+        _bleedBox.Increment = 0.5D : _bleedBox.Width = 64 : _bleedBox.Value = 3D
+        _dpiBox.Minimum = 1 : _dpiBox.Maximum = 2400 : _dpiBox.Width = 72 : _dpiBox.Value = 300D
+        _cmykBox.Text = "RGB混入を×にする" : _cmykBox.AutoSize = True : _cmykBox.Checked = True
+        _widthBox.Minimum = 0 : _widthBox.Maximum = 5000 : _widthBox.Width = 72
+        _heightBox.Minimum = 0 : _heightBox.Maximum = 5000 : _heightBox.Width = 72
+        presetPanel.Controls.AddRange({
+            New Label With {.Text = "プリセット:", .AutoSize = True, .Margin = New Padding(0, 6, 0, 0)},
+            _presetBox, loadPresetBtn,
+            New Label With {.Text = "名前:", .AutoSize = True, .Margin = New Padding(12, 6, 0, 0)},
+            _presetNameBox, savePresetBtn, resetPresetBtn,
+            New Label With {.Text = "塗り足し(mm):", .AutoSize = True, .Margin = New Padding(0, 6, 0, 0)},
+            _bleedBox,
+            New Label With {.Text = "最低解像度(dpi):", .AutoSize = True, .Margin = New Padding(12, 6, 0, 0)},
+            _dpiBox, _cmykBox,
+            New Label With {.Text = "想定幅(mm):", .AutoSize = True, .Margin = New Padding(12, 6, 0, 0)},
+            _widthBox,
+            New Label With {.Text = "想定高さ(mm):", .AutoSize = True, .Margin = New Padding(12, 6, 0, 0)},
+            _heightBox})
+        RefreshPresetList("")
+        ApplyPreset(NyukoPreset.Standard())
 
         _summaryLabel.Dock = DockStyle.Top
         _summaryLabel.Height = 30
@@ -54,11 +100,12 @@ Public Class MainForm
         _detailBox.Multiline = True
         _detailBox.ReadOnly = True
         _detailBox.ScrollBars = ScrollBars.Vertical
-        _detailBox.Text = "行を選ぶと直し方を表示します。有料版ではフォルダ一括点検・入稿先プリセット・レポートPDF/CSV出力・TIFF詳細点検が使えます。"
+        _detailBox.Text = "行を選ぶと直し方を表示します。有料版ではフォルダ一括点検・レポートPDF/CSV出力・TIFF詳細点検が使えます。"
 
         Controls.Add(_grid)
         Controls.Add(_detailBox)
         Controls.Add(_summaryLabel)
+        Controls.Add(presetPanel)
         Controls.Add(top)
 
         AddHandler DragEnter, Sub(sender, e)
@@ -92,8 +139,106 @@ Public Class MainForm
                             MessageBoxButtons.OK, MessageBoxIcon.Information)
             Return
         End If
-        Dim report = Inspector.InspectFile(path, NyukoPreset.Standard())
+        Dim preset = BuildCurrentPreset()
+        Dim err = PresetRules.Validate(preset)
+        If err <> "" Then
+            MessageBox.Show(err, "プリセットの確認", MessageBoxButtons.OK, MessageBoxIcon.Warning)
+            Return
+        End If
+        Dim report = Inspector.InspectFile(path, preset)
         ShowReport(report)
+    End Sub
+
+    ' 画面の入力値から現在の点検基準(プリセット)を組み立てる。
+    Public Function BuildCurrentPreset() As NyukoPreset
+        Dim name = _presetNameBox.Text.Trim()
+        If name = "" Then name = _presetBox.Text.Trim()
+        If name = "" Then name = "標準(汎用)"
+        Return New NyukoPreset With {
+            .Name = name,
+            .BleedMm = CDbl(_bleedBox.Value),
+            .MinImageDpi = CDbl(_dpiBox.Value),
+            .RequireCmyk = _cmykBox.Checked,
+            .ExpectedWidthMm = CDbl(_widthBox.Value),
+            .ExpectedHeightMm = CDbl(_heightBox.Value)}
+    End Function
+
+    ' プリセットの値を画面の入力欄へ反映する。
+    Public Sub ApplyPreset(preset As NyukoPreset)
+        If preset Is Nothing Then Return
+        _presetNameBox.Text = preset.Name
+        _presetBox.Text = preset.Name
+        _bleedBox.Value = CDec(Math.Min(Math.Max(preset.BleedMm, 0), 50))
+        _dpiBox.Value = CDec(Math.Min(Math.Max(preset.MinImageDpi, 1), 2400))
+        _cmykBox.Checked = preset.RequireCmyk
+        _widthBox.Value = CDec(Math.Min(Math.Max(preset.ExpectedWidthMm, 0), 5000))
+        _heightBox.Value = CDec(Math.Min(Math.Max(preset.ExpectedHeightMm, 0), 5000))
+    End Sub
+
+    Private Sub RefreshPresetList(selectedName As String)
+        Try
+            _presetBox.Items.Clear()
+            For Each p In _presetStore.LoadAll()
+                _presetBox.Items.Add(p.Name)
+            Next
+            If selectedName <> "" Then _presetBox.Text = selectedName
+        Catch ex As Exception
+            Diagnostics.SaveCrashLog(ex)
+        End Try
+    End Sub
+
+    Private Sub OnSavePreset(sender As Object, e As EventArgs)
+        Try
+            Dim preset = BuildCurrentPreset()
+            Dim err = _presetStore.Save(preset)
+            If err <> "" AndAlso err.Contains("既にあります") Then
+                If MessageBox.Show(err & vbCrLf & "上書きしますか?", "プリセット保存",
+                                   MessageBoxButtons.YesNo, MessageBoxIcon.Question) = DialogResult.Yes Then
+                    err = _presetStore.Save(preset, overwrite:=True)
+                Else
+                    Return
+                End If
+            End If
+            If err <> "" Then
+                MessageBox.Show(err, "プリセット保存", MessageBoxButtons.OK, MessageBoxIcon.Warning)
+                Return
+            End If
+            RefreshPresetList(preset.Name)
+            MessageBox.Show($"プリセット「{preset.Name}」を保存しました。", "プリセット保存",
+                            MessageBoxButtons.OK, MessageBoxIcon.Information)
+        Catch ex As Exception
+            Diagnostics.SaveCrashLog(ex)
+            MessageBox.Show($"プリセットの保存に失敗しました: {ex.Message}", "プリセット保存",
+                            MessageBoxButtons.OK, MessageBoxIcon.Error)
+        End Try
+    End Sub
+
+    Private Sub OnLoadPreset(sender As Object, e As EventArgs)
+        Try
+            Dim preset As NyukoPreset = Nothing
+            Dim err = _presetStore.TryLoad(_presetBox.Text.Trim(), preset)
+            If err <> "" Then
+                MessageBox.Show(err, "プリセット読み込み", MessageBoxButtons.OK, MessageBoxIcon.Warning)
+                Return
+            End If
+            ApplyPreset(preset)
+            _summaryLabel.Text = $"プリセット「{preset.Name}」を読み込みました。ファイルを選んで点検してください。"
+        Catch ex As Exception
+            Diagnostics.SaveCrashLog(ex)
+            MessageBox.Show($"プリセットの読み込みに失敗しました: {ex.Message}", "プリセット読み込み",
+                            MessageBoxButtons.OK, MessageBoxIcon.Error)
+        End Try
+    End Sub
+
+    Private Sub OnResetPreset(sender As Object, e As EventArgs)
+        Try
+            ApplyPreset(PresetStore.ResetToStandard())
+            _summaryLabel.Text = "点検基準を初期値(標準プリセット)に戻しました。保存済みプリセットは変更されていません。"
+        Catch ex As Exception
+            Diagnostics.SaveCrashLog(ex)
+            MessageBox.Show($"初期値へのリセットに失敗しました: {ex.Message}", "プリセット",
+                            MessageBoxButtons.OK, MessageBoxIcon.Error)
+        End Try
     End Sub
 
     Public Sub ShowReport(report As InspectionReport)

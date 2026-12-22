@@ -79,7 +79,7 @@ Public Class InspectionReport
     End Function
 End Class
 
-' 入稿先プリセット。無料版は標準プリセットのみ、有料版で入稿先別に切り替える。
+' 入稿先プリセット。名前付きプリセットとして保存・切り替えできる(PresetStore、hub487)。
 Public Class NyukoPreset
     Public Property Name As String = "標準(汎用)"
     Public Property BleedMm As Double = 3.0          ' 必要な塗り足し(mm)
