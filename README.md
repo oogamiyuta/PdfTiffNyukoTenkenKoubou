@@ -46,3 +46,7 @@
 ## ライセンス
 
 GPL-3.0(LICENSE参照)。PdfPigはApache-2.0です(THIRD_PARTY_NOTICES.md参照)。
+
+## 有料版（BOOTH）
+
+- 有料版: https://booth.pm/ja/items/9414652?utm_source=github&utm_medium=readme&utm_campaign=pdftiff
